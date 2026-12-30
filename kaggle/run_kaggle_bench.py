@@ -2,7 +2,7 @@
 
 Kaggle only uploads this single script file (not src/ or data/), so this script:
 1. Clones REPO_URL into /tmp/repo.
-2. Installs the package with `pip install --no-build-isolation -e .` inside /tmp/repo.
+2. Installs the package with `pip install .` inside /tmp/repo.
 3. Installs and starts Ollama, waiting for http://localhost:11434.
 4. Sweeps each exact model tag sequentially (pull -> warmup -> sweep -> checkpoint -> rm)
    to keep Kaggle disk usage within limits.
@@ -47,7 +47,7 @@ def clone_and_install_repo() -> Path:
         shutil.rmtree(REPO_DIR)
     run_cmd(["git", "clone", "--depth", "1", REPO_URL, str(REPO_DIR)])
     run_cmd(
-        [sys.executable, "-m", "pip", "install", "--no-build-isolation", "-e", "."],
+        [sys.executable, "-m", "pip", "install", "."],
         cwd=REPO_DIR,
     )
     return REPO_DIR / "data" / "eval_dataset.jsonl"
@@ -55,6 +55,13 @@ def clone_and_install_repo() -> Path:
 
 def install_ollama() -> None:
     if shutil.which("ollama") is None:
+        if shutil.which("zstd") is None:
+            print("Installing zstd and pciutils...", flush=True)
+            subprocess.run(
+                "apt-get update -qq && apt-get install -y -qq zstd pciutils",
+                shell=True,
+                check=True,
+            )
         print("Installing Ollama...", flush=True)
         subprocess.run(
             "curl -fsSL https://ollama.com/install.sh | sh",
@@ -63,6 +70,12 @@ def install_ollama() -> None:
         )
     else:
         print("Ollama already installed.", flush=True)
+
+
+def detect_source() -> str:
+    if os.environ.get("KAGGLE_KERNEL_RUN_TYPE"):
+        return "kaggle_dual_t4"
+    return "nvidia_t4_colab"
 
 
 def wait_for_ollama(timeout_s: int = 90) -> None:
@@ -101,7 +114,7 @@ def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     dataset_path = clone_and_install_repo()
 
-    # Import after editable install into /tmp/repo.
+    # Import after installing package from /tmp/repo.
     import asyncio
 
     from slm_bench.benchmark import load_dataset, run_matrix, write_results
@@ -151,7 +164,7 @@ def main() -> None:
                     all_details,
                     OUTPUT_JSON,
                     OUTPUT_CSV,
-                    source="kaggle_dual_t4",
+                    source=detect_source(),
                 )
                 print(f"Checkpointed results to {OUTPUT_JSON} and {OUTPUT_CSV}", flush=True)
             finally:
