@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>local-slm-bench — Inference &amp; Quantization Explorer</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --surface: #131a2f;
+      --surface-2: #1b2440;
+      --border: #2a3659;
+      --text: #e6ecf8;
+      --muted: #93a1c0;
+      --accent: #4f8cff;
+      --green: #2dd4bf;
+      --amber: #f59e0b;
+      --purple: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1240px; margin: 0 auto; padding: 24px; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--amber);
+    }
+    .badge.live { color: var(--green); }
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+      background: var(--surface);
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    label { font-size: 0.82rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+    select {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 0.88rem;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .kpi .label { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi .value { font-size: 1.5rem; font-weight: 700; margin-top: 4px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(480px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card.full { grid-column: 1 / -1; }
+    .card h2 { margin: 0 0 12px; font-size: 1rem; font-weight: 600; color: var(--text); }
+    .chart-wrap { position: relative; height: 320px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .table-wrap { overflow-x: auto; }
+    .error-box {
+      background: #2f1a1a;
+      border: 1px solid #7f2d2d;
+      color: #fca5a5;
+      padding: 12px 16px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      display: none;
+    }
+    footer { color: var(--muted); font-size: 0.8rem; text-align: center; margin-top: 24px; }
+    @media (max-width: 600px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>local-slm-bench</h1>
+        <div class="subtitle">Offline Local SLM Inference, Quantization &amp; Schema Compliance Explorer</div>
+      </div>
+      <span id="sourceBadge" class="badge">Loading data...</span>
+    </header>
+
+    <div id="errorBox" class="error-box"></div>
+
+    <div class="filters">
+      <label>
+        Model Family
+        <select id="familyFilter">
+          <option value="all">All families</option>
+        </select>
+      </label>
+      <label>
+        Quantization
+        <select id="quantFilter">
+          <option value="all">All quantizations</option>
+        </select>
+      </label>
+      <label>
+        Temperature (for compliance bar chart)
+        <select id="tempFilter">
+          <option value="all">All (averaged)</option>
+        </select>
+      </label>
+    </div>
+
+    <section class="kpis">
+      <div class="kpi"><div class="label">Best Decode Speed</div><div id="kpiTps" class="value">—</div></div>
+      <div class="kpi"><div class="label">Lowest TTFT</div><div id="kpiTtft" class="value">—</div></div>
+      <div class="kpi"><div class="label">Avg 1st-Pass Compliance</div><div id="kpiFirst" class="value">—</div></div>
+      <div class="kpi"><div class="label">Avg Post-Retry Compliance</div><div id="kpiPost" class="value">—</div></div>
+      <div class="kpi"><div class="label">Context Window</div><div id="kpiCtx" class="value">4096</div></div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h2>TTFT vs. Decode Throughput (tok/s)</h2>
+        <div class="chart-wrap"><canvas id="scatterChart"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>First-Pass vs. Post-Retry Schema Compliance (%)</h2>
+        <div class="chart-wrap"><canvas id="complianceChart"></canvas></div>
+      </div>
+      <div class="card full">
+        <h2>Temperature Sensitivity — First-Pass Compliance (%)</h2>
+        <div class="chart-wrap"><canvas id="tempChart"></canvas></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Benchmark Matrix Summary</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Quant</th>
+              <th class="num">Temp</th>
+              <th class="num">1st-Pass %</th>
+              <th class="num">Post-Retry %</th>
+              <th class="num">TTFT (ms)</th>
+              <th class="num">Decode tok/s</th>
+              <th class="num">VRAM (MB)</th>
+            </tr>
+          </thead>
+          <tbody id="summaryBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer>
+      Static GitHub Pages dashboard reading <code>./data/benchmark_results.json</code>.
+    </footer>
+  </div>
+
+  <script>
+    const PALETTE = {
+      "Llama-3.2-3B": "#2dd4bf",
+      "Mistral-7B-v0.3": "#4f8cff",
+      "Phi-4-14B": "#a78bfa",
+    };
+    const LINE_COLORS = ["#2dd4bf", "#14b8a6", "#4f8cff", "#3b82f6", "#a78bfa", "#f59e0b"];
+
+    let rawRows = [];
+    let scatterChart, complianceChart, tempChart;
+
+    function showError(msg) {
+      const box = document.getElementById("errorBox");
+      box.textContent = msg;
+      box.style.display = "block";
+    }
+
+    function avg(arr) {
+      return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+    }
+
+    function populateFilters(rows) {
+      const families = [...new Set(rows.map(r => r.family))];
+      const quants = [...new Set(rows.map(r => r.quant))];
+      const temps = [...new Set(rows.map(r => r.temperature))].sort((a, b) => a - b);
+
+      const famSel = document.getElementById("familyFilter");
+      families.forEach(f => famSel.add(new Option(f, f)));
+
+      const qSel = document.getElementById("quantFilter");
+      quants.forEach(q => qSel.add(new Option(q, q)));
+
+      const tSel = document.getElementById("tempFilter");
+      temps.forEach(t => tSel.add(new Option(String(t), String(t))));
+    }
+
+    function getFiltered() {
+      const fam = document.getElementById("familyFilter").value;
+      const quant = document.getElementById("quantFilter").value;
+      const temp = document.getElementById("tempFilter").value;
+      return rawRows.filter(r => {
+        if (fam !== "all" && r.family !== fam) return false;
+        if (quant !== "all" && r.quant !== quant) return false;
+        if (temp !== "all" && String(r.temperature) !== temp) return false;
+        return true;
+      });
+    }
+
+    function getNoTempFiltered() {
+      const fam = document.getElementById("familyFilter").value;
+      const quant = document.getElementById("quantFilter").value;
+      return rawRows.filter(r => {
+        if (fam !== "all" && r.family !== fam) return false;
+        if (quant !== "all" && r.quant !== quant) return false;
+        return true;
+      });
+    }
+
+    function updateKPIs(rows) {
+      if (!rows.length) {
+        ["kpiTps", "kpiTtft", "kpiFirst", "kpiPost"].forEach(id => {
+          document.getElementById(id).textContent = "—";
+        });
+        return;
+      }
+      const bestTps = Math.max(...rows.map(r => r.avg_decode_tps));
+      const minTtft = Math.min(...rows.map(r => r.avg_ttft_ms));
+      const avgFirst = avg(rows.map(r => r.first_pass_compliance_pct));
+      const avgPost = avg(rows.map(r => r.post_retry_compliance_pct));
+      document.getElementById("kpiTps").textContent = `${bestTps.toFixed(1)} tok/s`;
+      document.getElementById("kpiTtft").textContent = `${minTtft.toFixed(1)} ms`;
+      document.getElementById("kpiFirst").textContent = `${avgFirst.toFixed(1)}%`;
+      document.getElementById("kpiPost").textContent = `${avgPost.toFixed(1)}%`;
+    }
+
+    function renderScatter(rows) {
+      const byFamily = {};
+      rows.forEach(r => {
+        byFamily[r.family] = byFamily[r.family] || [];
+        byFamily[r.family].push({
+          x: r.avg_ttft_ms,
+          y: r.avg_decode_tps,
+          label: `${r.model} (t=${r.temperature})`,
+        });
+      });
+      const datasets = Object.entries(byFamily).map(([family, points]) => ({
+        label: family,
+        data: points,
+        backgroundColor: PALETTE[family] || "#93a1c0",
+        pointRadius: 6,
+      }));
+      if (scatterChart) scatterChart.destroy();
+      scatterChart = new Chart(document.getElementById("scatterChart"), {
+        type: "scatter",
+        data: { datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: "#e6ecf8" } },
+            tooltip: {
+              callbacks: {
+                label: ctx => `${ctx.raw.label}: TTFT ${ctx.raw.x} ms, ${ctx.raw.y} tok/s`,
+              },
+            },
+          },
+          scales: {
+            x: { title: { display: true, text: "TTFT (ms) — lower is better", color: "#93a1c0" }, ticks: { color: "#93a1c0" }, grid: { color: "#1f2947" } },
+            y: { title: { display: true, text: "Decode Throughput (tok/s) — higher is better", color: "#93a1c0" }, ticks: { color: "#93a1c0" }, grid: { color: "#1f2947" } },
+          },
+        },
+      });
+    }
+
+    function renderCompliance(rows) {
+      const models = [...new Set(rows.map(r => r.model))];
+      const firstVals = models.map(m => avg(rows.filter(r => r.model === m).map(r => r.first_pass_compliance_pct)));
+      const postVals = models.map(m => avg(rows.filter(r => r.model === m).map(r => r.post_retry_compliance_pct)));
+      const labels = models.map(m => m.replace("hf.co/bartowski/", ""));
+      if (complianceChart) complianceChart.destroy();
+      complianceChart = new Chart(document.getElementById("complianceChart"), {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [
+            { label: "First-Pass %", data: firstVals, backgroundColor: "#4f8cff" },
+            { label: "Post-Retry %", data: postVals, backgroundColor: "#2dd4bf" },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: "#e6ecf8" } } },
+          scales: {
+            x: { ticks: { color: "#93a1c0", maxRotation: 25, minRotation: 0 }, grid: { color: "#1f2947" } },
+            y: { min: 0, max: 105, title: { display: true, text: "Compliance (%)", color: "#93a1c0" }, ticks: { color: "#93a1c0" }, grid: { color: "#1f2947" } },
+          },
+        },
+      });
+    }
+
+    function renderTemp(rows) {
+      const temps = [...new Set(rows.map(r => r.temperature))].sort((a, b) => a - b);
+      const models = [...new Set(rows.map(r => r.model))];
+      const datasets = models.map((m, idx) => ({
+        label: m.replace("hf.co/bartowski/", ""),
+        data: temps.map(t => {
+          const match = rows.find(r => r.model === m && r.temperature === t);
+          return match ? match.first_pass_compliance_pct : null;
+        }),
+        borderColor: LINE_COLORS[idx % LINE_COLORS.length],
+        backgroundColor: LINE_COLORS[idx % LINE_COLORS.length],
+        tension: 0.25,
+        spanGaps: true,
+      }));
+      if (tempChart) tempChart.destroy();
+      tempChart = new Chart(document.getElementById("tempChart"), {
+        type: "line",
+        data: { labels: temps.map(t => `temp=${t}`), datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { labels: { color: "#e6ecf8" } } },
+          scales: {
+            x: { ticks: { color: "#93a1c0" }, grid: { color: "#1f2947" } },
+            y: { min: 50, max: 102, title: { display: true, text: "First-Pass Compliance (%)", color: "#93a1c0" }, ticks: { color: "#93a1c0" }, grid: { color: "#1f2947" } },
+          },
+        },
+      });
+    }
+
+    function renderTable(rows) {
+      const body = document.getElementById("summaryBody");
+      body.innerHTML = rows.map(r => `
+        <tr>
+          <td>${r.model}</td>
+          <td>${r.quant}</td>
+          <td class="num">${r.temperature.toFixed(1)}</td>
+          <td class="num">${r.first_pass_compliance_pct.toFixed(1)}%</td>
+          <td class="num">${r.post_retry_compliance_pct.toFixed(1)}%</td>
+          <td class="num">${r.avg_ttft_ms.toFixed(1)}</td>
+          <td class="num">${r.avg_decode_tps.toFixed(1)}</td>
+          <td class="num">${r.vram_mb != null ? Math.round(r.vram_mb) : "n/a"}</td>
+        </tr>
+      `).join("");
+    }
+
+    function renderAll() {
+      const filtered = getFiltered();
+      const noTempFiltered = getNoTempFiltered();
+      updateKPIs(filtered);
+      renderScatter(filtered);
+      renderCompliance(filtered);
+      renderTemp(noTempFiltered);
+      renderTable(filtered);
+    }
+
+    async function init() {
+      if (typeof Chart === "undefined") {
+        showError("Chart.js failed to load from CDN. Connect to the internet to render charts.");
+        return;
+      }
+      try {
+        const res = await fetch("./data/benchmark_results.json");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = await res.json();
+        rawRows = payload.summary || [];
+        document.getElementById("kpiCtx").textContent = String(payload.num_ctx || 4096);
+        const badge = document.getElementById("sourceBadge");
+        if (payload.source === "sample_mock") {
+          badge.textContent = "Sample / Mock Data";
+        } else {
+          badge.textContent = `Source: ${payload.source || "live"}`;
+          badge.classList.add("live");
+        }
+        populateFilters(rawRows);
+        ["familyFilter", "quantFilter", "tempFilter"].forEach(id => {
+          document.getElementById(id).addEventListener("change", renderAll);
+        });
+        renderAll();
+      } catch (err) {
+        showError(`Failed to load ./data/benchmark_results.json (${err.message}). Serve docs/ over HTTP, e.g. python -m http.server -d docs 8080.`);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

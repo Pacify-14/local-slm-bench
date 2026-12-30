@@ -1,0 +1,43 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: slm-bench-ollama
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0:11434
+      - OLLAMA_KEEP_ALIVE=10m
+    networks:
+      - airgap_net
+    # No published ports to external hosts required; api talks over airgap_net.
+    # Weights must be pre-populated into the `ollama_data` named volume before
+    # starting in air-gapped mode.
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: slm-bench-api
+    restart: unless-stopped
+    depends_on:
+      - ollama
+    environment:
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - DEFAULT_MODEL=llama3.2:3b-instruct-q4_K_M
+      - MAX_RETRIES=2
+      - TIMEOUT=120
+      - NUM_CTX=4096
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - airgap_net
+
+networks:
+  airgap_net:
+    driver: bridge
+    internal: true
+
+volumes:
+  ollama_data:
+    name: slm_bench_ollama_data
